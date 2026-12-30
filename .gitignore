@@ -121,3 +121,4 @@ qodana.yaml
 /.ci-deps/
 /.java-version
 /LOCAL_SETUP.md
+/scripts/local-set-admin-password.sh

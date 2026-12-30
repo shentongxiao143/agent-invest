@@ -212,11 +212,12 @@ public class LlmProviderConfigService extends ServiceImpl<LlmProviderConfigMappe
         try {
             String requestUrl = normalizeBaseUrl(form.getBaseUrl()) + "/chat/completions";
             URI requestUri = outboundUrlValidator.validateHttpUrl(requestUrl, "LLM provider test connection");
+            // 探测请求不传 temperature：部分模型（如推理模型）只接受特定温度（常见为 1），
+            // 传入固定值会导致“连接测试”误报失败；不传时由服务端使用模型默认值。
             Map<String, Object> body = Map.of(
                     "model", form.getModelName(),
                     "messages", List.of(Map.of("role", "user", "content", "ping")),
-                    "max_tokens", 1,
-                    "temperature", 0
+                    "max_tokens", 1
             );
             String bodyJson = objectMapper.writeValueAsString(body);
 
