@@ -119,3 +119,4 @@ qodana.yaml
 !/.github/workflows/
 !/.github/workflows/**
 /.ci-deps/
+/.java-version
