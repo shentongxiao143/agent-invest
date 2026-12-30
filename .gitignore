@@ -120,3 +120,4 @@ qodana.yaml
 !/.github/workflows/**
 /.ci-deps/
 /.java-version
+/LOCAL_SETUP.md
