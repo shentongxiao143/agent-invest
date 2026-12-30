@@ -66,6 +66,8 @@ public class QuoteService {
     private static final long QUOTE_STALE_TTL_SECONDS = 8 * 24 * 60 * 60;
     private static final long QUOTE_STALE_MAX_AGE_MINUTES = 15;
     private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final ZoneId HK_MARKET_ZONE = ZoneId.of("Asia/Hong_Kong");
+    private static final ZoneId US_MARKET_ZONE = ZoneId.of("America/New_York");
     private static final LocalTime MARKET_CLOSE_TIME = LocalTime.of(15, 0);
     private static final LocalTime POST_CLOSE_REFRESH_TIME = LocalTime.of(15, 5);
     private static final Duration REFRESH_LEASE_TTL = Duration.ofSeconds(10);
@@ -202,6 +204,10 @@ public class QuoteService {
         LocalDateTime marketNow = LocalDateTime.now(clock.withZone(MARKET_ZONE));
         if (!marketSessionService.isTradingSession(marketNow)) {
             cacheMissCodes.removeIf(code -> {
+                // A 股交易日历只用于境内代码；港股/美股继续走各自市场的 stale 兜底判断。
+                if (!StockCodeNormalizer.isMainlandCode(code)) {
+                    return false;
+                }
                 StockQuote staleQuote = getStaleQuote(code);
                 if (staleQuote == null || shouldRefreshOffHoursStale(marketNow, staleQuote)) {
                     return false;
@@ -525,6 +531,13 @@ public class QuoteService {
     private boolean isQuoteTooOld(StockQuote quote) {
         if (quote.getTime() == null) {
             return true;
+        }
+        String code = StockCodeNormalizer.normalizeStockCode(quote.getCode());
+        if (StockCodeNormalizer.isHkCode(code) || StockCodeNormalizer.isUsCode(code)) {
+            // 港美股没有接入本地交易日历，按各自时区的本地日期 + 7 天保守兜底。
+            ZoneId zone = StockCodeNormalizer.isUsCode(code) ? US_MARKET_ZONE : HK_MARKET_ZONE;
+            LocalDateTime marketNow = LocalDateTime.now(clock.withZone(zone));
+            return quote.getTime().toLocalDate().isBefore(marketNow.toLocalDate().minusDays(7));
         }
         LocalDateTime marketNow = LocalDateTime.now(clock.withZone(MARKET_ZONE));
         if (!marketSessionService.isTradingSession(marketNow)) {

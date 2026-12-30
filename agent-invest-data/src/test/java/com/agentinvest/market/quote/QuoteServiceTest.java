@@ -482,6 +482,69 @@ class QuoteServiceTest {
         assertThat(tencent.batches).containsExactly(List.of("sh000001"));
     }
 
+    @Test
+    void offHoursStillRefreshesHongKongQuoteInsteadOfUsingAShareCalendarShortcut() {
+        var refreshed = StockQuote.builder()
+                .code("hk00700").name("腾讯控股")
+                .price(new BigDecimal("373.00"))
+                .time(LocalDateTime.of(2026, 7, 10, 16, 8))
+                .source("Tencent")
+                .build();
+        RecordingDataSource source = new RecordingDataSource(List.of(refreshed));
+        when(valueOperations.multiGet(anyList()))
+                .thenReturn(new ArrayList<>(java.util.Collections.singletonList(null)));
+        when(valueOperations.get("market:quote:stale:hk00700"))
+                .thenReturn(StockQuote.builder()
+                        .code("hk00700").name("腾讯控股")
+                        .price(new BigDecimal("371.00"))
+                        .time(LocalDateTime.of(2026, 7, 10, 16, 8))
+                        .source("Tencent")
+                        .build());
+        when(healthService.getAvailableQuoteSources()).thenReturn(List.of(source));
+        Clock offHours = Clock.fixed(
+                Instant.parse("2026-07-10T10:00:00Z"), ZoneId.of("Asia/Shanghai"));
+        QuoteService service = new QuoteService(
+                List.of(source), redisTemplate, healthService, null, null, offHours);
+
+        List<StockQuote> quotes = service.getRealTimeQuotes(List.of("00700.HK"));
+
+        assertThat(source.batches).containsExactly(List.of("hk00700"));
+        assertThat(quotes).singleElement().satisfies(quote -> {
+            assertThat(quote.getCode()).isEqualTo("hk00700");
+            assertThat(quote.isStale()).isFalse();
+            assertThat(quote.getPrice()).isEqualByComparingTo("373.00");
+        });
+    }
+
+    @Test
+    void usStaleQuoteAgeUsesNewYorkLocalDateRatherThanShanghaiDate() {
+        EmptyQuoteDataSource source = new EmptyQuoteDataSource();
+        when(valueOperations.multiGet(anyList()))
+                .thenReturn(new ArrayList<>(java.util.Collections.singletonList(null)));
+        when(valueOperations.get("market:quote:stale:usaapl"))
+                .thenReturn(StockQuote.builder()
+                        .code("usaapl").name("苹果")
+                        .price(new BigDecimal("213.25"))
+                        .time(LocalDateTime.of(2026, 7, 3, 16, 0))
+                        .source("Sina")
+                        .build());
+        when(healthService.getAvailableQuoteSources()).thenReturn(List.of(source));
+        // 上海已是 7/11 10:00（周六），纽约仍是 7/10 22:00（周五）：按纽约本地日期 7/3 未超过 7 天。
+        Clock weekendInShanghai = Clock.fixed(
+                Instant.parse("2026-07-11T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
+        QuoteService service = new QuoteService(
+                List.of(source), redisTemplate, healthService, null, null, weekendInShanghai);
+
+        List<StockQuote> quotes = service.getRealTimeQuotes(List.of("AAPL"));
+
+        assertThat(source.batches).containsExactly(List.of("usaapl"));
+        assertThat(quotes).singleElement().satisfies(quote -> {
+            assertThat(quote.getCode()).isEqualTo("usaapl");
+            assertThat(quote.isStale()).isTrue();
+            assertThat(quote.getTime()).isEqualTo(LocalDateTime.of(2026, 7, 3, 16, 0));
+        });
+    }
+
     private static StockQuote tencentClose() {
         return StockQuote.builder().code("sh000001").source("Tencent")
                 .price(new BigDecimal("3967.13")).preClose(new BigDecimal("3913.71"))
@@ -505,6 +568,37 @@ class QuoteServiceTest {
         assertThat(quotes).isEmpty();
         assertThat(meterRegistry.counter(
                 "agentinvest.market.quote.cache", "outcome", "terminal_miss").count()).isEqualTo(1D);
+    }
+
+    private static class EmptyQuoteDataSource implements MarketDataSource {
+
+        private final List<List<String>> batches = new ArrayList<>();
+
+        @Override
+        public String getName() {
+            return "Tencent";
+        }
+
+        @Override
+        public List<StockQuote> getRealTimeQuotes(List<String> stockCodes) {
+            batches.add(List.copyOf(stockCodes));
+            return List.of();
+        }
+
+        @Override
+        public List<KLineData> getKLineData(String stockCode, String period, int days) {
+            return List.of();
+        }
+
+        @Override
+        public List<StockQuote> searchStock(String keyword) {
+            return List.of();
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return true;
+        }
     }
 
     private static class RecordingDataSource implements MarketDataSource {

@@ -245,6 +245,52 @@ class MarketControllerCapabilityTest {
         verify(marketDataService).getKLineData("sz300750", "year", 50);
     }
 
+    @Test
+    void klineResultAcceptsAndNormalizesHongKongAndUsCodes() throws Exception {
+        var service = mock(MarketDataService.class);
+        when(service.getKLineDataResult(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyInt()))
+                .thenReturn(KLineQueryResult.empty("empty"));
+        var mvc = mockMvc(service);
+
+        mvc.perform(get("/api/market/kline/hk00700/result"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.code").value("hk00700"));
+        mvc.perform(get("/api/market/kline/00700.HK/result"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.code").value("hk00700"));
+        mvc.perform(get("/api/market/kline/usaapl/result"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.code").value("usaapl"));
+        mvc.perform(get("/api/market/kline/usbrk.b/result"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.code").value("usbrk.b"));
+        mvc.perform(get("/api/market/kline/AAPL.US/result"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.code").value("usaapl"));
+
+        verify(service, org.mockito.Mockito.times(2))
+                .getKLineDataResult("hk00700", "day", 90);
+        verify(service, org.mockito.Mockito.times(2))
+                .getKLineDataResult("usaapl", "day", 90);
+        verify(service).getKLineDataResult("usbrk.b", "day", 90);
+    }
+
+    @Test
+    void klineResultRejectsMalformedHongKongAndUsCodesBeforeCallingProvider() {
+        var service = mock(MarketDataService.class);
+        var controller = new MarketController(service, mock(MarketNewsService.class),
+                mock(MarketNewsAnalysisService.class), mock(MarketSentimentCacheService.class));
+
+        for (String invalid : List.of("hk123456", "us123", "600519.HK", "600519.US", "00700.HKX")) {
+            org.junit.jupiter.api.Assertions.assertThrows(
+                    com.agentinvest.common.exception.BusinessException.class,
+                    () -> controller.getKLineResult(invalid, "day", 90),
+                    invalid);
+        }
+        org.mockito.Mockito.verifyNoInteractions(service);
+    }
+
     private MockMvc mockMvc(MarketDataService marketDataService) {
         return mockMvc(marketDataService, mock(MarketSentimentCacheService.class));
     }

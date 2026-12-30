@@ -9,7 +9,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 股票搜索服务
@@ -38,26 +40,42 @@ public class StockSearchService {
      * @return 匹配的股票列表
      */
     public List<StockQuote> searchStock(String keyword) {
-        List<StockQuote> dbResults = searchStockFromDatabase(keyword);
-        if (!dbResults.isEmpty()) {
-            return dbResults;
+        if (keyword == null || keyword.isBlank()) {
+            return new ArrayList<>();
         }
-
+        // 合并数据库与在线 Suggest：数据库只覆盖 A 股，不能因为 A 股命中就截断港美股。
+        Map<String, StockQuote> merged = new LinkedHashMap<>();
+        mergeResults(merged, searchStockFromDatabase(keyword));
         for (MarketDataSource dataSource : dataSources) {
             if (!dataSource.isAvailable()) {
                 continue;
             }
             try {
-                List<StockQuote> results = dataSource.searchStock(keyword);
-                if (!results.isEmpty()) {
-                    return results;
-                }
+                mergeResults(merged, dataSource.searchStock(keyword));
             } catch (RuntimeException ex) {
                 log.warn("market_data_source_search_failed source={} keyword={} message={}",
                         dataSource.getName(), keyword, ex.getMessage(), ex);
             }
         }
-        return new ArrayList<>();
+        return new ArrayList<>(merged.values());
+    }
+
+    private void mergeResults(Map<String, StockQuote> merged, List<StockQuote> results) {
+        if (results == null || results.isEmpty()) {
+            return;
+        }
+        for (StockQuote quote : results) {
+            if (quote == null || quote.getCode() == null || quote.getCode().isBlank()) {
+                continue;
+            }
+            String code = StockCodeNormalizer.normalizeStockCode(quote.getCode());
+            if (code.isBlank() || merged.containsKey(code)) {
+                continue;
+            }
+            StockQuote snapshot = quote.copy();
+            snapshot.setCode(code);
+            merged.put(code, snapshot);
+        }
     }
 
     private List<StockQuote> searchStockFromDatabase(String keyword) {

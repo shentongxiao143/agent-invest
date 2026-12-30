@@ -108,7 +108,9 @@ public class MarketController {
             @RequestParam(value = "period", defaultValue = "day") String period,
             @RequestParam(value = "days", defaultValue = "90") int days) {
         String safeCode = StockCodeNormalizer.normalizeStockCode(InputValidator.requireNonBlank(code, "股票代码"));
-        if (!safeCode.matches("(?:(?:sh|sz|bj)[0-9]{6}|hk[0-9]{5}|[0-9]{6})")) {
+        if (!StockCodeNormalizer.isMainlandCode(safeCode)
+                && !StockCodeNormalizer.isHkCode(safeCode)
+                && !StockCodeNormalizer.isUsCode(safeCode)) {
             throw new BusinessException(ResultCode.BAD_REQUEST, "股票代码格式无效");
         }
         String safePeriod = requirePeriod(period);
